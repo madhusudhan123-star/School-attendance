@@ -1,0 +1,142 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model School {
+  id        Int        @id @default(autoincrement())
+  name      String     @unique @db.VarChar(120)
+  code      String     @unique @db.VarChar(12)
+  users     User[]
+  classrooms Classroom[]
+  assignments TeacherAssignment[]
+  students  Student[]
+  attendance Attendance[]
+  corrections CorrectionRequest[]
+  decisions Decision[]
+
+  @@map("schools")
+}
+
+model User {
+  id           Int        @id @default(autoincrement())
+  schoolId     Int        @map("school_id")
+  name         String     @db.VarChar(100)
+  email        String     @unique @db.VarChar(254)
+  passwordHash String     @map("password_hash") @db.VarChar(255)
+  role         String     @db.VarChar(20)
+  school       School     @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  assignments  TeacherAssignment[]
+  corrections  CorrectionRequest[] @relation("RequestedBy")
+  decisions    Decision[] @relation("DecidedBy")
+
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@map("users")
+}
+
+model Classroom {
+  id          Int        @id @default(autoincrement())
+  schoolId    Int        @map("school_id")
+  name        String     @db.VarChar(50)
+  school      School     @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  assignments TeacherAssignment[]
+  students    Student[]
+  attendance  Attendance[]
+  corrections CorrectionRequest[]
+
+  @@unique([id, schoolId])
+  @@unique([schoolId, name])
+  @@index([schoolId])
+  @@map("classrooms")
+}
+
+model TeacherAssignment {
+  teacherId   Int       @map("teacher_id")
+  classroomId Int       @map("classroom_id")
+  schoolId    Int       @map("school_id")
+  teacher     User      @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  classroom   Classroom @relation(fields: [classroomId], references: [id], onDelete: Restrict)
+  school      School    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  @@id([teacherId, classroomId])
+  @@map("teacher_assignments")
+}
+
+model Student {
+  id          Int        @id @default(autoincrement())
+  schoolId    Int        @map("school_id")
+  classroomId Int        @map("classroom_id")
+  name        String     @db.VarChar(100)
+  rollNumber  String     @map("roll_number") @db.VarChar(20)
+  school      School     @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  classroom   Classroom  @relation(fields: [classroomId], references: [id], onDelete: Restrict)
+  attendance  Attendance[]
+
+  @@unique([id, schoolId, classroomId])
+  @@unique([schoolId, rollNumber])
+  @@index([classroomId])
+  @@map("students")
+}
+
+model Attendance {
+  id             Int       @id @default(autoincrement())
+  schoolId       Int       @map("school_id")
+  classroomId    Int       @map("classroom_id")
+  studentId      Int       @map("student_id")
+  attendanceDate DateTime  @map("attendance_date") @db.Date
+  status         String    @db.VarChar(12)
+  submitted      Boolean   @default(true)
+  version        Int       @default(1)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  school         School    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  classroom     Classroom @relation(fields: [classroomId], references: [id], onDelete: Restrict)
+  student       Student   @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  corrections   CorrectionRequest[]
+
+  @@unique([id, schoolId, classroomId])
+  @@unique([studentId, attendanceDate])
+  @@index([schoolId, classroomId, attendanceDate], map: "ix_attendance_school_class_date")
+  @@map("attendance")
+}
+
+model CorrectionRequest {
+  id              Int        @id @default(autoincrement())
+  schoolId        Int        @map("school_id")
+  classroomId     Int        @map("classroom_id")
+  attendanceId    Int        @map("attendance_id")
+  requestedBy     Int        @map("requested_by")
+  requestedAt     DateTime   @default(now()) @map("requested_at") @db.Timestamptz(6)
+  originalStatus  String     @map("original_status") @db.VarChar(12)
+  proposedStatus  String     @map("proposed_status") @db.VarChar(12)
+  originalVersion Int        @map("original_version")
+  reason          String     @db.Text
+  state           String     @default("pending") @db.VarChar(12)
+  school          School     @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  classroom       Classroom  @relation(fields: [classroomId], references: [id], onDelete: Restrict)
+  attendance      Attendance @relation(fields: [attendanceId], references: [id], onDelete: Restrict)
+  requester       User       @relation("RequestedBy", fields: [requestedBy], references: [id], onDelete: Restrict)
+  decision        Decision?
+
+  @@unique([id, schoolId])
+  @@index([schoolId, state, requestedAt], map: "ix_correction_queue")
+  // PostgreSQL partial unique index uq_pending_attendance is created in the SQL migration.
+  @@map("correction_requests")
+}
+
+model Decision {
+  correctionId Int               @id @map("correction_id")
+  schoolId     Int               @map("school_id")
+  decidedBy    Int               @map("decided_by")
+  decidedAt    DateTime          @default(now()) @map("decided_at") @db.Timestamptz(6)
+  outcome      String            @db.VarChar(12)
+  school       School            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  correction   CorrectionRequest @relation(fields: [correctionId], references: [id], onDelete: Restrict)
+  decider      User              @relation("DecidedBy", fields: [decidedBy], references: [id], onDelete: Restrict)
+
+  @@map("decisions")
+}
